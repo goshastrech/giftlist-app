@@ -1,16 +1,40 @@
-# React + Vite
+# Wishlist
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Вишлист для одного человека. Гости резервируют подарки, владелица **не видит**, что зарезервировано.
+Стек: Vite + React + Tailwind, база и вход — Supabase (бесплатный план), хостинг — GitHub Pages.
 
-Currently, two official plugins are available:
+## Как это устроено
+- `src/` — сайт. Данные берёт из Supabase через `src/lib/api.js`.
+- `supabase/schema.sql` — таблицы, правила доступа и функции. **Вся защита живёт здесь**, а не в интерфейсе.
+- `supabase/functions/fetch-product/` — серверная функция: по ссылке достаёт название, цену и фото.
+- `scripts/run-verify.sh` — автопроверка защиты на настоящей базе (создаёт и удаляет тестовых пользователей).
+- `.github/workflows/` — публикация на GitHub Pages и еженедельный «пинг» базы с копией списка.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Запуск у себя
+```bash
+cp .env.example .env     # вписать адрес проекта Supabase и публичный (publishable) ключ
+npm install
+npm run dev
+```
+Секретные ключи (`secret` / `service_role`) и пароль базы в `.env` и в код **не кладём**.
 
-## React Compiler
+## Проверка перед публикацией
+```bash
+npm run build
+./scripts/run-verify.sh     # ~50 проверок: бронь, приватность, права, фото-функция
+```
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Передать сайт владелице
+1. В Supabase: Authentication → Users → Add user (её почта и пароль).
+2. Заменить владельца одной командой (подставьте её почту):
+   ```bash
+   supabase db query --remote=<project-ref> --yes \
+     "update public.owner set user_id = (select id from auth.users where email = 'her@email')"
+   ```
+3. Старый тестовый аккаунт станет обычным гостем.
 
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+## Известные ограничения
+- Бесплатный Supabase «засыпает» после недели без обращений к базе: помогает еженедельный workflow `keepalive.yml`.
+  GitHub отключает расписания в репозитории без активности ~60 дней — иногда делайте любой коммит.
+- Письма (сброс пароля) ограничены встроенной почтой Supabase (2 письма/час), пока не подключён свой SMTP.
+- Магазины, которые прячут данные от роботов (часть Ozon/Wildberries), фото не отдадут — тогда вручную.
