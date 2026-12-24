@@ -17,7 +17,7 @@ export default function ConfirmDialog({ title, text, confirmLabel, danger, onCon
         role="alertdialog"
         aria-modal="true"
         aria-label={title}
-        className="w-full max-w-sm rounded-t-2xl bg-surface p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:pb-5"
+        className="w-full max-w-sm animate-sheet-in rounded-t-2xl bg-surface p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:pb-5"
       >
         <h2 className="text-lg font-medium tracking-tight">{title}</h2>
         {text && <p className="mt-1 text-muted">{text}</p>}

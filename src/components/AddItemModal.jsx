@@ -98,7 +98,7 @@ export default function AddItemModal({ item, onSave, onClose }) {
         role="dialog"
         aria-modal="true"
         aria-label={editing ? "Edit item" : "Add item"}
-        className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-surface p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:pb-5"
+        className="max-h-[92dvh] w-full max-w-md animate-sheet-in overflow-y-auto rounded-t-2xl bg-surface p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:pb-5"
       >
         <h2 className="text-lg font-medium tracking-tight">
           {editing ? "Edit item" : "Add item"}

@@ -3,7 +3,12 @@ import WishCard from "./components/WishCard"
 import AddItemModal from "./components/AddItemModal"
 import AuthScreen from "./components/AuthScreen"
 import ConfirmDialog from "./components/ConfirmDialog"
+import ReservedSheet from "./components/ReservedSheet"
+import Toasts from "./components/Toasts"
+import ListControls from "./components/ListControls"
+import { PRICE_RANGES, priceNumber } from "./lib/price"
 import { useAuth } from "./hooks/useAuth"
+import { useToasts } from "./hooks/useToasts"
 import {
   fetchWishlist, reserveItem, cancelReservation,
   addItem, updateItem, deleteItem, setGifted, friendlyError,
@@ -37,16 +42,19 @@ function SkeletonCard() {
 
 export default function App() {
   const auth = useAuth()
+  const { toasts, toast, dismiss } = useToasts()
   const [items, setItems] = useState([])
   const [loadState, setLoadState] = useState("loading") // loading | ready | error
-  const [banner, setBanner] = useState("")
   const [busyId, setBusyId] = useState(null)
-  const [view, setView] = useState("list") // list | auth
+  const [screen, setScreen] = useState("list") // list | auth
   const [authReason, setAuthReason] = useState(null)
   const [pendingReserve, setPendingReserveState] = useState(readPending)
   const setPendingReserve = (id) => { writePending(id); setPendingReserveState(id) }
   const [modal, setModal] = useState(null) // null | { item? }
   const [confirm, setConfirm] = useState(null) // null | { kind, item }
+  const [sheetId, setSheetId] = useState(null) // окно «You're gifting…»
+  const [view, setView] = useState("all") // all | mine
+  const [price, setPrice] = useState("all")
   const requestNo = useRef(0)
 
   const load = useCallback(async () => {
@@ -59,19 +67,9 @@ export default function App() {
     } catch (err) {
       if (no !== requestNo.current) return
       setLoadState((s) => (s === "ready" ? s : "error"))
-      setBanner(friendlyError(err))
+      toast(friendlyError(err), { tone: "error" })
     }
-  }, [])
-
-  // Google мог вернуть ошибку (например, пользователь нажал «Отмена»)
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search + "&" + window.location.hash.slice(1))
-    const msg = params.get("error_description")
-    if (msg) {
-      setBanner(msg.replace(/\+/g, " "))
-      window.history.replaceState(null, "", window.location.pathname)
-    }
-  }, [])
+  }, [toast])
 
   // Список зависит от того, кто смотрит (статусы «моё/занято»), поэтому
   // перезагружаем его при каждой смене пользователя.
@@ -81,72 +79,128 @@ export default function App() {
     load()
   }, [auth.loading, userId, auth.isOwner, load])
 
+  // Google мог вернуть ошибку (например, пользователь нажал «Отмена»)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search + "&" + window.location.hash.slice(1))
+    const msg = params.get("error_description")
+    if (msg) {
+      toast(msg.replace(/\+/g, " "), { tone: "error" })
+      window.history.replaceState(null, "", window.location.pathname)
+    }
+  }, [toast])
+
+  // Сбрасываем фильтры «моё», если человек вышел или он владелица
+  useEffect(() => {
+    if (!auth.user || auth.isOwner) setView("all")
+  }, [auth.user, auth.isOwner])
+
+  // Выполнить действие над вещью: блокируем её кнопки, показываем ошибку, обновляем список
+  async function run(id, action) {
+    setBusyId(id)
+    let ok = false
+    try {
+      await action()
+      ok = true
+    } catch (err) {
+      toast(friendlyError(err), { tone: "error" })
+    } finally {
+      await load()
+      setBusyId(null)
+    }
+    return ok
+  }
+
+  const reserveNow = async (id) => {
+    if (await run(id, () => reserveItem(id))) setSheetId(id)
+  }
+
   // Гость нажал «забронировать» до входа — после входа докручиваем бронь
   useEffect(() => {
     if (!pendingReserve || !auth.user || auth.loading) return
     const id = pendingReserve
     setPendingReserve(null)
-    if (!auth.isOwner) run(id, () => reserveItem(id))
+    if (!auth.isOwner) reserveNow(id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingReserve, auth.user, auth.loading, auth.isOwner])
-
-  async function run(id, action) {
-    setBanner("")
-    setBusyId(id)
-    try {
-      await action()
-    } catch (err) {
-      setBanner(friendlyError(err))
-    } finally {
-      await load()
-      setBusyId(null)
-    }
-  }
 
   const reserve = (item) => {
     if (!auth.user) {
       setPendingReserve(item.id)
-      setAuthReason("Log in or sign up to reserve this gift.")
-      setView("auth")
+      setAuthReason("Log in to reserve this gift.")
+      setScreen("auth")
       return
     }
-    run(item.id, () => reserveItem(item.id))
+    reserveNow(item.id)
   }
 
-  const logout = async () => {
-    setPendingReserve(null)
-    await auth.signOut()
-    setView("list")
-    setModal(null)
+  const cancelNow = async (item) => {
+    setSheetId(null)
+    const ok = await run(item.id, () => cancelReservation(item.id))
+    if (ok)
+      toast("Reservation cancelled", {
+        action: { label: "Undo", onClick: () => run(item.id, () => reserveItem(item.id)) },
+      })
+  }
+
+  const giftNow = async (item) => {
+    const ok = await run(item.id, () => setGifted(item.id, true))
+    if (ok)
+      toast("Marked as gifted", {
+        action: { label: "Undo", onClick: () => run(item.id, () => setGifted(item.id, false)) },
+      })
   }
 
   const saveItem = async (form) => {
     if (form.id) await updateItem(form.id, form)
     else await addItem(form)
     setModal(null)
+    toast(form.id ? "Saved" : "Added to the list")
     await load()
   }
 
-  const runConfirmed = () => {
+  const runConfirmed = async () => {
     const { kind, item } = confirm
     setConfirm(null)
-    if (kind === "delete") run(item.id, () => deleteItem(item.id, item.image))
-    if (kind === "gift") run(item.id, () => setGifted(item.id, true))
+    if (kind === "delete") {
+      if (await run(item.id, () => deleteItem(item.id, item.image))) toast("Item deleted")
+    }
+    if (kind === "gift") giftNow(item)
+  }
+
+  const logout = async () => {
+    setPendingReserve(null)
+    setSheetId(null)
+    await auth.signOut()
+    setScreen("list")
+    setModal(null)
   }
 
   // Экран входа показываем, пока пользователь не вошёл; после входа сам исчезает
-  if (view === "auth" && !auth.user) {
+  if (screen === "auth" && !auth.user) {
     return (
-      <AuthScreen
-        auth={auth}
-        reason={authReason}
-        onBack={() => { setView("list"); setPendingReserve(null) }}
-      />
+      <>
+        <AuthScreen
+          auth={auth}
+          reason={authReason}
+          onBack={() => { setScreen("list"); setPendingReserve(null) }}
+        />
+        <Toasts toasts={toasts} onDismiss={dismiss} />
+      </>
     )
   }
 
-  // Подаренные — в самый низ (сортировка стабильная)
-  const sorted = [...items].sort((a, b) => (a.status === "gifted") - (b.status === "gifted"))
+  const showMine = Boolean(auth.user) && !auth.isOwner
+  const mineCount = items.filter((i) => i.status === "mine").length
+  const range = PRICE_RANGES.find((r) => r.value === price) ?? PRICE_RANGES[0]
+  const filtersActive = view !== "all" || price !== "all"
+
+  const visible = items
+    .filter((i) => (view === "mine" ? i.status === "mine" : true))
+    .filter((i) => range.test(priceNumber(i.price)))
+    // Подаренные — в самый низ (сортировка стабильная)
+    .sort((a, b) => (a.status === "gifted") - (b.status === "gifted"))
+
+  const sheetItem = items.find((i) => i.id === sheetId && i.status === "mine")
 
   return (
     <main className="mx-auto max-w-2xl px-4 py-6 sm:px-5 sm:py-12">
@@ -175,7 +229,7 @@ export default function App() {
           <>
             <span />
             <button
-              onClick={() => { setAuthReason(null); setView("auth") }}
+              onClick={() => { setAuthReason(null); setScreen("auth") }}
               className="cursor-pointer py-2 text-muted hover:text-ink"
             >
               Log in
@@ -192,16 +246,15 @@ export default function App() {
         </p>
       </header>
 
-      {banner && (
-        <div
-          role="alert"
-          className="mb-6 flex items-start justify-between gap-3 rounded-xl border border-accent/40 bg-accent-soft/50 px-4 py-3 text-[13px]"
-        >
-          <span>{banner}</span>
-          <button onClick={() => setBanner("")} aria-label="Dismiss" className="cursor-pointer text-muted hover:text-ink">
-            ✕
-          </button>
-        </div>
+      {loadState === "ready" && items.length > 0 && (
+        <ListControls
+          showMine={showMine}
+          view={view}
+          onView={setView}
+          mineCount={mineCount}
+          price={price}
+          onPrice={setPrice}
+        />
       )}
 
       {loadState === "loading" || auth.loading ? (
@@ -219,35 +272,56 @@ export default function App() {
             Try again
           </button>
         </div>
-      ) : sorted.length === 0 ? (
+      ) : items.length === 0 ? (
         <p className="py-16 text-center text-muted">
           {auth.isOwner ? "Nothing here yet. Add your first item." : "The list is empty for now."}
         </p>
+      ) : visible.length === 0 ? (
+        <div className="py-16 text-center">
+          <p className="text-muted">
+            {view === "mine" && price === "all"
+              ? "You haven't reserved anything yet."
+              : "Nothing matches these filters."}
+          </p>
+          {filtersActive && (
+            <button
+              onClick={() => { setView("all"); setPrice("all") }}
+              className="mt-3 cursor-pointer rounded-full border border-line px-4 py-2.5 text-[13px] hover:bg-[#f4f4f4]"
+            >
+              Show everything
+            </button>
+          )}
+        </div>
       ) : (
         <section className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          {sorted.map((item) => (
+          {visible.map((item) => (
             <WishCard
               key={item.id}
               item={item}
               owner={auth.isOwner}
               busy={busyId === item.id}
               onReserve={reserve}
-              onCancel={(it) => run(it.id, () => cancelReservation(it.id))}
+              onCancel={cancelNow}
               onEdit={(it) => setModal({ item: it })}
               onDelete={(it) => setConfirm({ kind: "delete", item: it })}
               onGift={(it) => setConfirm({ kind: "gift", item: it })}
-              onRestore={(it) => run(it.id, () => setGifted(it.id, false))}
+              onRestore={(it) =>
+                run(it.id, () => setGifted(it.id, false)).then((ok) => ok && toast("Back in the list"))
+              }
             />
           ))}
         </section>
       )}
 
-      <footer className="mt-16 text-center text-xs text-muted/70">
-        <a href={`${import.meta.env.BASE_URL}privacy.html`} className="underline underline-offset-2 hover:text-ink">
+      <footer className="mt-12 text-center text-xs text-muted/70">
+        <a href={`${import.meta.env.BASE_URL}privacy.html`} className="inline-block py-3 underline underline-offset-2 hover:text-ink">
           Privacy policy
         </a>
       </footer>
 
+      {sheetItem && (
+        <ReservedSheet item={sheetItem} onClose={() => setSheetId(null)} onCancelReservation={cancelNow} />
+      )}
       {modal && (
         <AddItemModal item={modal.item} onSave={saveItem} onClose={() => setModal(null)} />
       )}
@@ -265,6 +339,7 @@ export default function App() {
           onCancel={() => setConfirm(null)}
         />
       )}
+      <Toasts toasts={toasts} onDismiss={dismiss} />
     </main>
   )
 }
