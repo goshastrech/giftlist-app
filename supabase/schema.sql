@@ -171,11 +171,22 @@ create policy "items: owner deletes"
 
 -- ---------- 6. Хранилище фото ----------
 
-insert into storage.buckets (id, name, public)
-values ('item-images', 'item-images', true)
-on conflict (id) do nothing;
+-- Только картинки до 5 МБ
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('item-images', 'item-images', true, 5242880,
+        array['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
+on conflict (id) do update
+  set file_size_limit = excluded.file_size_limit,
+      allowed_mime_types = excluded.allowed_mime_types;
 
--- Читать картинки может любой (бакет публичный), загружать и менять — только владелица.
+-- Картинки по публичной ссылке видны всем (бакет публичный). Через API
+-- читать список файлов, а значит и удалять их, может только владелица.
+create policy "images: owner reads"
+  on storage.objects for select
+  to authenticated
+  using (bucket_id = 'item-images' and (select public.is_owner()));
+
+-- Загружать и менять — только владелица.
 create policy "images: owner uploads"
   on storage.objects for insert
   to authenticated
