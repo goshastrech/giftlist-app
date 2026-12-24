@@ -14,13 +14,10 @@ export function friendlyError(error) {
   for (const [code, text] of Object.entries(ERROR_TEXT)) {
     if (msg.includes(code)) return text
   }
-  if (/Invalid login credentials/i.test(msg)) return "Wrong email or password."
-  if (/already registered|already been registered/i.test(msg))
-    return "This email is already registered. Try logging in."
+  if (/provider is not enabled|Unsupported provider/i.test(msg))
+    return "Google sign-in is not set up yet."
   if (/Failed to fetch|NetworkError|network/i.test(msg))
     return "No connection. Check your internet and try again."
-  if (/password/i.test(msg) && /characters|weak|short/i.test(msg))
-    return "Password is too short (use at least 8 characters)."
   return msg
 }
 

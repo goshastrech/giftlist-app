@@ -9,6 +9,19 @@ import {
   addItem, updateItem, deleteItem, setGifted, friendlyError,
 } from "./lib/api"
 
+// Бронь, начатая до входа, переживает переход на страницу Google (10 минут)
+const PENDING_KEY = "pendingReserve"
+const readPending = () => {
+  try {
+    const { id, t } = JSON.parse(sessionStorage.getItem(PENDING_KEY) ?? "null") ?? {}
+    return id && Date.now() - t < 10 * 60 * 1000 ? id : null
+  } catch {
+    return null
+  }
+}
+const writePending = (id) =>
+  id ? sessionStorage.setItem(PENDING_KEY, JSON.stringify({ id, t: Date.now() })) : sessionStorage.removeItem(PENDING_KEY)
+
 function SkeletonCard() {
   return (
     <div className="animate-pulse overflow-hidden rounded-xl border border-line bg-surface" aria-hidden="true">
@@ -30,7 +43,8 @@ export default function App() {
   const [busyId, setBusyId] = useState(null)
   const [view, setView] = useState("list") // list | auth
   const [authReason, setAuthReason] = useState(null)
-  const [pendingReserve, setPendingReserve] = useState(null)
+  const [pendingReserve, setPendingReserveState] = useState(readPending)
+  const setPendingReserve = (id) => { writePending(id); setPendingReserveState(id) }
   const [modal, setModal] = useState(null) // null | { item? }
   const [confirm, setConfirm] = useState(null) // null | { kind, item }
   const requestNo = useRef(0)
@@ -46,6 +60,16 @@ export default function App() {
       if (no !== requestNo.current) return
       setLoadState((s) => (s === "ready" ? s : "error"))
       setBanner(friendlyError(err))
+    }
+  }, [])
+
+  // Google мог вернуть ошибку (например, пользователь нажал «Отмена»)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search + "&" + window.location.hash.slice(1))
+    const msg = params.get("error_description")
+    if (msg) {
+      setBanner(msg.replace(/\+/g, " "))
+      window.history.replaceState(null, "", window.location.pathname)
     }
   }, [])
 
@@ -90,6 +114,7 @@ export default function App() {
   }
 
   const logout = async () => {
+    setPendingReserve(null)
     await auth.signOut()
     setView("list")
     setModal(null)

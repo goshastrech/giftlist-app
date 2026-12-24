@@ -35,8 +35,12 @@ export function useAuth() {
     loading: session === undefined || !ownerChecked,
     user: session?.user ?? null,
     isOwner: Boolean(userId) && ownerOf.userId === userId && ownerOf.value,
-    signIn: (email, password) => supabase.auth.signInWithPassword({ email, password }),
-    signUp: (email, password) => supabase.auth.signUp({ email, password }),
+    // Вход через Google: браузер уйдёт на Google и вернётся на эту же страницу сайта
+    signInWithGoogle: () =>
+      supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo: window.location.origin + import.meta.env.BASE_URL },
+      }),
     signOut: () => supabase.auth.signOut(),
   }
 }
