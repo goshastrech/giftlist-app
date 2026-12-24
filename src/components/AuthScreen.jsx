@@ -53,7 +53,10 @@ export default function AuthScreen({ auth, reason, onBack }) {
 
         <p className="px-2 text-center text-xs text-muted">
           We only use your email to remember what you reserved. The wishlist
-          owner never sees who reserved what.
+          owner never sees who reserved what.{" "}
+          <a href={`${import.meta.env.BASE_URL}privacy.html`} className="underline underline-offset-2 hover:text-ink">
+            Privacy policy
+          </a>
         </p>
 
         <button
