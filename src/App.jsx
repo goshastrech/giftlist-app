@@ -1,80 +1,202 @@
-import { useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import WishCard from "./components/WishCard"
 import AddItemModal from "./components/AddItemModal"
-import OwnerLogin from "./components/OwnerLogin"
-import { mockItems } from "./data/mockItems"
+import AuthScreen from "./components/AuthScreen"
+import ConfirmDialog from "./components/ConfirmDialog"
+import { useAuth } from "./hooks/useAuth"
+import {
+  fetchWishlist, reserveItem, cancelReservation,
+  addItem, updateItem, deleteItem, setGifted, friendlyError,
+} from "./lib/api"
+
+function SkeletonCard() {
+  return (
+    <div className="animate-pulse overflow-hidden rounded-xl border border-line bg-surface" aria-hidden="true">
+      <div className="aspect-[4/5] bg-[#f4f4f4]" />
+      <div className="space-y-2 p-4">
+        <div className="h-4 w-2/3 rounded bg-[#f4f4f4]" />
+        <div className="h-3 w-1/3 rounded bg-[#f4f4f4]" />
+        <div className="mt-4 h-10 rounded-full bg-[#f4f4f4]" />
+      </div>
+    </div>
+  )
+}
 
 export default function App() {
-  const [items, setItems] = useState(mockItems)
-  const [view, setView] = useState("list") // list | login
-  const [isOwner, setIsOwner] = useState(false)
+  const auth = useAuth()
+  const [items, setItems] = useState([])
+  const [loadState, setLoadState] = useState("loading") // loading | ready | error
+  const [banner, setBanner] = useState("")
+  const [busyId, setBusyId] = useState(null)
+  const [view, setView] = useState("list") // list | auth
+  const [authReason, setAuthReason] = useState(null)
+  const [pendingReserve, setPendingReserve] = useState(null)
   const [modal, setModal] = useState(null) // null | { item? }
+  const [confirm, setConfirm] = useState(null) // null | { kind, item }
+  const requestNo = useRef(0)
 
-  const update = (id, patch) =>
-    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, ...patch } : i)))
+  const load = useCallback(async () => {
+    const no = ++requestNo.current
+    try {
+      const list = await fetchWishlist()
+      if (no !== requestNo.current) return // пришёл устаревший ответ
+      setItems(list)
+      setLoadState("ready")
+    } catch (err) {
+      if (no !== requestNo.current) return
+      setLoadState((s) => (s === "ready" ? s : "error"))
+      setBanner(friendlyError(err))
+    }
+  }, [])
 
-  const saveItem = (data) => {
-    if (data.id) update(data.id, data)
-    else setItems((prev) => [{ ...data, id: Date.now(), status: "available" }, ...prev])
+  // Список зависит от того, кто смотрит (статусы «моё/занято»), поэтому
+  // перезагружаем его при каждой смене пользователя.
+  const userId = auth.user?.id ?? null
+  useEffect(() => {
+    if (auth.loading) return
+    load()
+  }, [auth.loading, userId, auth.isOwner, load])
+
+  // Гость нажал «забронировать» до входа — после входа докручиваем бронь
+  useEffect(() => {
+    if (!pendingReserve || !auth.user || auth.loading) return
+    const id = pendingReserve
+    setPendingReserve(null)
+    if (!auth.isOwner) run(id, () => reserveItem(id))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingReserve, auth.user, auth.loading, auth.isOwner])
+
+  async function run(id, action) {
+    setBanner("")
+    setBusyId(id)
+    try {
+      await action()
+    } catch (err) {
+      setBanner(friendlyError(err))
+    } finally {
+      await load()
+      setBusyId(null)
+    }
+  }
+
+  const reserve = (item) => {
+    if (!auth.user) {
+      setPendingReserve(item.id)
+      setAuthReason("Log in or sign up to reserve this gift.")
+      setView("auth")
+      return
+    }
+    run(item.id, () => reserveItem(item.id))
+  }
+
+  const logout = async () => {
+    await auth.signOut()
+    setView("list")
     setModal(null)
   }
 
-  const deleteItem = (id) => {
-    if (window.confirm("Delete this item from the list?"))
-      setItems((prev) => prev.filter((i) => i.id !== id))
+  const saveItem = async (form) => {
+    if (form.id) await updateItem(form.id, form)
+    else await addItem(form)
+    setModal(null)
+    await load()
   }
 
-  const giftItem = (id) => {
-    if (window.confirm("Mark as gifted? It will move to the bottom of the list and look faded."))
-      update(id, { status: "gifted" })
+  const runConfirmed = () => {
+    const { kind, item } = confirm
+    setConfirm(null)
+    if (kind === "delete") run(item.id, () => deleteItem(item.id, item.image))
+    if (kind === "gift") run(item.id, () => setGifted(item.id, true))
   }
 
-  if (view === "login") {
+  // Экран входа показываем, пока пользователь не вошёл; после входа сам исчезает
+  if (view === "auth" && !auth.user) {
     return (
-      <OwnerLogin
-        onLogin={() => { setIsOwner(true); setView("list") }}
-        onBack={() => setView("list")}
+      <AuthScreen
+        auth={auth}
+        reason={authReason}
+        onBack={() => { setView("list"); setPendingReserve(null) }}
       />
     )
   }
 
-  // Подаренные уходят в самый низ списка (сортировка стабильная — остальные не двигаются)
-  const sorted = [...items].sort(
-    (a, b) => (a.status === "gifted") - (b.status === "gifted")
-  )
+  // Подаренные — в самый низ (сортировка стабильная)
+  const sorted = [...items].sort((a, b) => (a.status === "gifted") - (b.status === "gifted"))
 
   return (
-    <main className="mx-auto max-w-2xl px-5 py-12 sm:py-16">
-      {isOwner && (
-        <div className="mb-8 flex items-center justify-between rounded-full border border-line bg-surface px-4 py-2 text-[13px]">
-          <span className="text-muted">You're viewing as owner</span>
-          <div className="flex items-center gap-4">
+    <main className="mx-auto max-w-2xl px-4 py-6 sm:px-5 sm:py-12">
+      {/* Верхняя полоса: кто я и что могу */}
+      <div className="mb-8 flex min-h-11 items-center justify-between gap-3 text-[13px]">
+        {auth.user ? (
+          <>
+            <span className="min-w-0 truncate text-muted">
+              {auth.isOwner ? "Owner view" : auth.user.email}
+            </span>
+            <div className="flex shrink-0 items-center gap-3">
+              {auth.isOwner && (
+                <button
+                  onClick={() => setModal({})}
+                  className="cursor-pointer rounded-full bg-ink px-4 py-2 font-medium text-white transition-transform duration-200 ease-chrome active:scale-[0.97]"
+                >
+                  + Add item
+                </button>
+              )}
+              <button onClick={logout} className="cursor-pointer py-2 text-muted hover:text-ink">
+                Log out
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <span />
             <button
-              onClick={() => setModal({})}
-              className="cursor-pointer rounded-full bg-ink px-3.5 py-1 font-medium text-white transition-transform duration-200 ease-chrome active:scale-[0.97]"
+              onClick={() => { setAuthReason(null); setView("auth") }}
+              className="cursor-pointer py-2 text-muted hover:text-ink"
             >
-              + Add item
+              Log in
             </button>
-            <button onClick={() => setIsOwner(false)} className="cursor-pointer text-muted hover:text-ink">
-              Log out
-            </button>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </div>
 
-      <header className="mx-auto mb-12 max-w-md text-center">
-        <h1 className="text-2xl font-medium tracking-tight">
-          Hi, this is Maria's wishlist
-        </h1>
+      <header className="mx-auto mb-10 max-w-md text-center sm:mb-12">
+        <h1 className="text-2xl font-medium tracking-tight">Hi, this is Maria's wishlist</h1>
         <p className="mt-2 text-muted">
           Feel free to pick anything you like. Once you reserve something,
           it disappears for everyone else.
         </p>
       </header>
 
-      {sorted.length === 0 ? (
+      {banner && (
+        <div
+          role="alert"
+          className="mb-6 flex items-start justify-between gap-3 rounded-xl border border-accent/40 bg-accent-soft/50 px-4 py-3 text-[13px]"
+        >
+          <span>{banner}</span>
+          <button onClick={() => setBanner("")} aria-label="Dismiss" className="cursor-pointer text-muted hover:text-ink">
+            ✕
+          </button>
+        </div>
+      )}
+
+      {loadState === "loading" || auth.loading ? (
+        <section className="grid grid-cols-1 gap-4 sm:grid-cols-2" aria-busy="true" aria-label="Loading">
+          <SkeletonCard />
+          <SkeletonCard />
+        </section>
+      ) : loadState === "error" ? (
+        <div className="py-16 text-center">
+          <p className="text-muted">Couldn't load the list.</p>
+          <button
+            onClick={() => { setLoadState("loading"); load() }}
+            className="mt-3 cursor-pointer rounded-full border border-line px-4 py-2.5 text-[13px] hover:bg-[#f4f4f4]"
+          >
+            Try again
+          </button>
+        </div>
+      ) : sorted.length === 0 ? (
         <p className="py-16 text-center text-muted">
-          {isOwner ? "Nothing here yet. Add your first item." : "The list is empty for now."}
+          {auth.isOwner ? "Nothing here yet. Add your first item." : "The list is empty for now."}
         </p>
       ) : (
         <section className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -82,31 +204,35 @@ export default function App() {
             <WishCard
               key={item.id}
               item={item}
-              owner={isOwner}
-              onReserve={(id) => update(id, { status: "mine" })}
-              onCancel={(id) => update(id, { status: "available" })}
+              owner={auth.isOwner}
+              busy={busyId === item.id}
+              onReserve={reserve}
+              onCancel={(it) => run(it.id, () => cancelReservation(it.id))}
               onEdit={(it) => setModal({ item: it })}
-              onDelete={deleteItem}
-              onGift={giftItem}
-              onRestore={(id) => update(id, { status: "available" })}
+              onDelete={(it) => setConfirm({ kind: "delete", item: it })}
+              onGift={(it) => setConfirm({ kind: "gift", item: it })}
+              onRestore={(it) => run(it.id, () => setGifted(it.id, false))}
             />
           ))}
         </section>
       )}
 
-      {!isOwner && (
-        <footer className="mt-20 text-center">
-          <button
-            onClick={() => setView("login")}
-            className="cursor-pointer text-xs text-muted/70 hover:text-ink"
-          >
-            Owner login
-          </button>
-        </footer>
-      )}
-
       {modal && (
         <AddItemModal item={modal.item} onSave={saveItem} onClose={() => setModal(null)} />
+      )}
+      {confirm && (
+        <ConfirmDialog
+          title={confirm.kind === "delete" ? "Delete this item?" : "Mark as gifted?"}
+          text={
+            confirm.kind === "delete"
+              ? `"${confirm.item.title}" will be removed for good.`
+              : "It will move to the bottom of the list and look faded."
+          }
+          confirmLabel={confirm.kind === "delete" ? "Delete" : "Mark as gifted"}
+          danger={confirm.kind === "delete"}
+          onConfirm={runConfirmed}
+          onCancel={() => setConfirm(null)}
+        />
       )}
     </main>
   )
