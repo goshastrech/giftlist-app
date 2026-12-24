@@ -1,0 +1,24 @@
+@import "tailwindcss";
+
+/* Дизайн-токены (как Variables в Figma) — стиль по мотивам shedsgns.me */
+@theme {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  --color-page: #fafafa;
+  --color-surface: #ffffff;
+  --color-ink: #000000;
+  --color-muted: #737373;
+  --color-line: #eeeeee;
+  --color-accent: #fb5ab2;
+  --color-accent-soft: #ffd9eb;
+  --ease-chrome: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body {
+  background: var(--color-page);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 22px;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
